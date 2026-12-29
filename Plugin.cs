@@ -1,12 +1,16 @@
+using System;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
 using Comfort.Common;
 using EFT;
 using EFT.CameraControl;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace ArmaZoom;
@@ -27,12 +31,14 @@ namespace ArmaZoom;
 //
 // theres a diagnostics toggle that logs what every press did. turn it on if
 // something is weird, it tells you which half is broken.
-[BepInPlugin(Guid, "Arma Zoom", "1.0.0")]
-public class Plugin : BaseUnityPlugin
+[BepInPlugin(Guid, "Arma Zoom", "2.0.0")]
+[BepInDependency("com.sptushonka.core")]
+public class Plugin : BasePlugin
 {
     public const string Guid = "com.zolispt.armazoom";
 
-    internal static ManualLogSource Log;
+    internal static Plugin Instance;
+    internal new static ManualLogSource Log;
 
     /// true while a press counts as a zoom hold. the aim patches read this.
     internal static bool OwnsAim;
@@ -65,9 +71,11 @@ public class Plugin : BaseUnityPlugin
     private bool _wantAim;
     private float _nextNudge;
 
-    private void Awake()
+    public override void Load()
     {
-        Log = Logger;
+        Instance = this;
+        Log = base.Log;
+        Il2CppInjection.RegisterAll(typeof(Plugin).Assembly, Log);
 
         Enabled = Config.Bind("1. General", "Enabled", true,
             "Hold the right mouse button to zoom. Click it to aim.");
@@ -111,7 +119,9 @@ public class Plugin : BaseUnityPlugin
         Enable(new SetAimIndexPatch(), "SetAim(int)");
         Enable(new SetAimBoolPatch(), "SetAim(bool)");
 
-        Logger.LogInfo($"Arma Zoom {Info.Metadata.Version} ready on {_key.Value}: click aims, hold zooms.");
+        AddComponent<ArmaZoomBehaviour>();
+        ModulePatch.Summarise("Arma Zoom");
+        Log.LogInfo($"Arma Zoom 2.0.0 ready on {_key.Value}: click aims, hold zooms.");
     }
 
     private void Enable(ModulePatch patch, string name)
@@ -122,11 +132,11 @@ public class Plugin : BaseUnityPlugin
         }
         catch (System.Exception ex)
         {
-            Logger.LogError($"Could not hook {name}, carrying on without it: {ex.Message}");
+            Log.LogError($"Could not hook {name}, carrying on without it: {ex.Message}");
         }
     }
 
-    private void Update()
+    internal void TickUpdate()
     {
         var player = LocalPlayer();
 
@@ -181,7 +191,7 @@ public class Plugin : BaseUnityPlugin
 
             if (Diagnostics.Value)
             {
-                Logger.LogInfo($"press {heldFor:0.000}s -> {(wasClick ? "click" : "hold")}; " +
+                Log.LogInfo($"press {heldFor:0.000}s -> {(wasClick ? "click" : "hold")}; " +
                                $"want={_wantAim} actual={IsAiming(player)}; " +
                                $"fov base={_baseFov:0.0} applied={_currentFov:0.0} " +
                                $"camera={(CameraOf()?.fieldOfView ?? -1f):0.0}");
@@ -194,7 +204,7 @@ public class Plugin : BaseUnityPlugin
 
     /// runs after everything else that touches the camera or the sights this frame,
     /// so whatever we write here is what you actually see.
-    private void LateUpdate()
+    internal void TickLateUpdate()
     {
         var player = LocalPlayer();
 
@@ -359,6 +369,17 @@ public class Plugin : BaseUnityPlugin
         }
         return null;
     }
+}
+
+public class ArmaZoomBehaviour : MonoBehaviour
+{
+    public ArmaZoomBehaviour(IntPtr ptr) : base(ptr)
+    {
+    }
+
+    private void Update() => Plugin.Instance?.TickUpdate();
+
+    private void LateUpdate() => Plugin.Instance?.TickLateUpdate();
 }
 
 /// aiming gets blocked where it actually happens, not where its asked for.
